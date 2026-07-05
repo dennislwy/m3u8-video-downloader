@@ -320,7 +320,12 @@ async def check_parse_m3u8_master(m3u8_file: str) -> Tuple[bool, str]:
             if line.startswith("#EXT-X-STREAM-INF"):
                 # extract the bandwidth
                 bandwidth = int(line.split("BANDWIDTH=")[1].split(",")[0])
-                resolution = line.split("RESOLUTION=")[1].split(",")[0].strip()
+                res_parts = line.split("RESOLUTION=")
+                resolution = (
+                    res_parts[1].split(",")[0].strip()
+                    if len(res_parts) > 1
+                    else "unknown"
+                )
                 get_next_line = True
             # If the previous line started with '#EXT-X-STREAM-INF',
             # this line contains URL of the stream
