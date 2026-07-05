@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased](https://github.com/dennislwy/m3u8-video-downloader/compare/1.0.0...HEAD)
+
+### Added
+- Video page URL support — pass any video hosting page URL and the M3U8 stream URL is extracted automatically by scraping the page source
+- New `utils/extractor.py` module with two extraction strategies: site-specific JS object parsing (highest-quality stream selection) and a generic regex fallback
+- `-r`/`--referer` CLI flag — explicitly supply a `Referer` header for direct CDN M3U8 URLs that return 404 without one; auto-derived from the page origin when a video page URL is provided
+- Browser-like request headers (`User-Agent`, `Accept-Language`, `Referer`, `Origin`) sent consistently with all M3U8 playlist and segment requests to satisfy CDN bot-detection checks
+- CDN auth query-string propagation — authentication tokens embedded in the child M3U8 URL's query string are automatically appended to every segment URL that lacks its own query string
+
+### Fixed
+- `IndexError` crash when `#EXT-X-STREAM-INF` lines in a master playlist omit the `RESOLUTION=` attribute (affects audio-only tracks and some non-standard streams)
+- `UnicodeEncodeError` on Windows consoles (cp1252 and similar codepages) when displaying progress symbols — `stdout`/`stderr` are now reconfigured to UTF-8 at startup
+
+### Changed
+- SSL verification disabled on `TCPConnector` to accept CDN certificate chains where the intermediate CA's Basic Constraints extension is not marked critical (rejected by Python 3.12+ but accepted by browsers)
+
 ## [1.0.0] - 2025-12-10
 
 ### Added
@@ -46,3 +62,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Added pre-commit hooks for code quality: ruff (linter/formatter), mypy (type checking), bandit (security)
 - Added security audit capabilities with bandit and pip-audit
 - Implemented private key detection in pre-commit hooks
+
+[Unreleased]: https://github.com/dennislwy/m3u8-video-downloader/compare/1.0.0...HEAD
+[1.0.0]: https://github.com/dennislwy/m3u8-video-downloader/releases/tag/1.0.0
