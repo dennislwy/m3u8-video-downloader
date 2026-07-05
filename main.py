@@ -2,10 +2,11 @@ import argparse
 import asyncio
 import dataclasses
 import os
+import sys
 import time
 from functools import lru_cache
 from typing import Tuple
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import aiofiles
 import aiohttp
@@ -14,6 +15,7 @@ import m3u8
 
 from utils.colors import Colors, printc
 from utils.download import download_file, download_files
+from utils.extractor import BROWSER_HEADERS, extract_m3u8_from_page, is_direct_m3u8_url
 
 
 @dataclasses.dataclass
@@ -81,18 +83,23 @@ async def main(
     # Create the output directory if it does not exist
     os.makedirs(output_dir, exist_ok=True)
 
-    # Configure optimized TCP connector for better performance
+    # Configure optimized TCP connector for better performance.
+    # ssl=False: some video CDNs (e.g. phncdn) use certificate chains where the
+    # intermediate CA's Basic Constraints extension is not marked critical, which
+    # Python 3.12+ rejects but browsers accept.  We download public content only,
+    # so skipping verification is an acceptable trade-off here.
     connector = aiohttp.TCPConnector(
         limit=100,  # Total connection pool size
         limit_per_host=30,  # Per-host connection limit
         ttl_dns_cache=300,  # DNS cache TTL in seconds (5 minutes)
         enable_cleanup_closed=True,  # Clean up closed connections
+        ssl=False,
     )
 
     # Create a session with optimized connector
     async with aiohttp.ClientSession(connector=connector) as session:
         # Download the m3u8 file and parse it to extract the URLs of the chunk files
-        chunk_urls = await download_parse_m3u8(session, m3u8_url)
+        chunk_urls, segment_headers = await download_parse_m3u8(session, m3u8_url)
 
         # Download the chunk files
         await download_files(
@@ -105,6 +112,7 @@ async def main(
             timeout_total=config.timeout_total,
             timeout_connect=config.timeout_connect,
             chunk_size=config.chunk_size,
+            extra_headers=segment_headers,
         )
 
     # Create a list of the chunk file names
@@ -145,7 +153,7 @@ async def main(
 
 async def download_parse_m3u8(
     session: aiohttp.ClientSession, m3u8_url: str
-) -> list[str]:
+) -> tuple[list[str], dict]:
     """
     Downloads and parses an m3u8 file from the given URL.
 
@@ -155,11 +163,35 @@ async def download_parse_m3u8(
 
     Args:
         session (aiohttp.ClientSession): The aiohttp client session to use for the request.
-        m3u8_url (str): The URL of the m3u8 file.
+        m3u8_url (str): The URL of the m3u8 file or a video page URL.
 
     Returns:
-        list[str]: A list of URLs for the chunk files extracted from the m3u8 file.
+        tuple[list[str], dict]: Chunk URLs and extra HTTP headers to use when downloading them.
     """
+    original_url = m3u8_url  # remember before any extraction
+
+    # If URL is a video page (not a direct M3U8), extract the stream URL first
+    if not is_direct_m3u8_url(m3u8_url):
+        extracted = await extract_m3u8_from_page(session, m3u8_url)
+        if not extracted:
+            raise RuntimeError(
+                f"Could not extract M3U8 stream URL from page: {m3u8_url}"
+            )
+        m3u8_url = extracted
+
+    # Build browser-like headers for all requests (M3U8 playlist and segments).
+    # CDNs that use IP-locked or session-locked tokens (e.g. phncdn f=1) validate
+    # headers on the very first request, so these must be consistent throughout.
+    request_headers: dict = {
+        "User-Agent": BROWSER_HEADERS["User-Agent"],
+        "Accept": "*/*",
+        "Accept-Language": BROWSER_HEADERS["Accept-Language"],
+    }
+    if not is_direct_m3u8_url(original_url):
+        parsed_origin = urlparse(original_url)
+        request_headers["Referer"] = f"{parsed_origin.scheme}://{parsed_origin.netloc}/"
+        request_headers["Origin"] = f"{parsed_origin.scheme}://{parsed_origin.netloc}"
+
     # Get the base URL from the m3u8 URL
     base_url = get_base_url(m3u8_url)  # e.g: 'https://www.example.com/path/to'
     printc(f"Base URL: '{base_url}'", Colors.BLUE)
@@ -176,6 +208,7 @@ async def download_parse_m3u8(
         timeout_total=config.timeout_total,
         timeout_connect=config.timeout_connect,
         chunk_size=config.chunk_size,
+        extra_headers=request_headers,
     ):
         raise RuntimeError(f"Failed to download M3U8 file from {m3u8_url}")
 
@@ -201,6 +234,7 @@ async def download_parse_m3u8(
             timeout_total=config.timeout_total,
             timeout_connect=config.timeout_connect,
             chunk_size=config.chunk_size,
+            extra_headers=request_headers,
         ):
             raise RuntimeError(f"Failed to download child M3U8 file from {m3u8_url}")
 
@@ -235,10 +269,16 @@ async def download_parse_m3u8(
 
     printc(f"Extracted {len(chunk_urls)} chunk URLs from playlist", Colors.GREEN)
 
+    # Propagate CDN auth query params from the child M3U8 URL to segment URLs that lack them.
+    # Required for ev-h.phncdn.com where auth is in the query string, not the path segment.
+    m3u8_query = urlparse(m3u8_url).query
+    if m3u8_query:
+        chunk_urls = [f"{u}?{m3u8_query}" if "?" not in u else u for u in chunk_urls]
+
     # Remove the m3u8 file
     os.remove(m3u8_file)
 
-    return chunk_urls
+    return chunk_urls, request_headers
 
 
 async def check_parse_m3u8_master(m3u8_file: str) -> Tuple[bool, str]:
@@ -421,6 +461,13 @@ async def convert_chunk_files_to_mp4(file: str, output: str) -> bool:
 
 
 if __name__ == "__main__":
+    # Force UTF-8 output on Windows so Unicode symbols (✓, ✗, progress bar blocks)
+    # don't crash when the console codepage is cp1252 or similar.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[union-attr]
+
     # Create an argument parser
     parser = argparse.ArgumentParser(description="M3U8 Video Downloader")
 
