@@ -48,7 +48,10 @@ os.makedirs(config.temp_dir, exist_ok=True)
 
 
 async def main(
-    m3u8_url: str, output_file: str | None = None, output_dir: str | None = None
+    m3u8_url: str,
+    output_file: str | None = None,
+    output_dir: str | None = None,
+    referer: str | None = None,
 ) -> None:
     """
     Downloads and converts a video from an m3u8 URL to an mp4 file.
@@ -99,7 +102,9 @@ async def main(
     # Create a session with optimized connector
     async with aiohttp.ClientSession(connector=connector) as session:
         # Download the m3u8 file and parse it to extract the URLs of the chunk files
-        chunk_urls, segment_headers = await download_parse_m3u8(session, m3u8_url)
+        chunk_urls, segment_headers = await download_parse_m3u8(
+            session, m3u8_url, referer=referer
+        )
 
         # Download the chunk files
         await download_files(
@@ -152,7 +157,9 @@ async def main(
 
 
 async def download_parse_m3u8(
-    session: aiohttp.ClientSession, m3u8_url: str
+    session: aiohttp.ClientSession,
+    m3u8_url: str,
+    referer: str | None = None,
 ) -> tuple[list[str], dict]:
     """
     Downloads and parses an m3u8 file from the given URL.
@@ -164,6 +171,8 @@ async def download_parse_m3u8(
     Args:
         session (aiohttp.ClientSession): The aiohttp client session to use for the request.
         m3u8_url (str): The URL of the m3u8 file or a video page URL.
+        referer (str, optional): Referer URL to send with CDN requests. Auto-derived from
+            the page URL when input is a video page; required for some direct CDN URLs.
 
     Returns:
         tuple[list[str], dict]: Chunk URLs and extra HTTP headers to use when downloading them.
@@ -187,10 +196,14 @@ async def download_parse_m3u8(
         "Accept": "*/*",
         "Accept-Language": BROWSER_HEADERS["Accept-Language"],
     }
-    if not is_direct_m3u8_url(original_url):
+    # Derive Referer: use explicit override > page URL origin > nothing
+    effective_referer = referer
+    if not effective_referer and not is_direct_m3u8_url(original_url):
         parsed_origin = urlparse(original_url)
-        request_headers["Referer"] = f"{parsed_origin.scheme}://{parsed_origin.netloc}/"
-        request_headers["Origin"] = f"{parsed_origin.scheme}://{parsed_origin.netloc}"
+        effective_referer = f"{parsed_origin.scheme}://{parsed_origin.netloc}/"
+    if effective_referer:
+        request_headers["Referer"] = effective_referer
+        request_headers["Origin"] = effective_referer.rstrip("/")
 
     # Get the base URL from the m3u8 URL
     base_url = get_base_url(m3u8_url)  # e.g: 'https://www.example.com/path/to'
@@ -495,6 +508,16 @@ if __name__ == "__main__":
         help="The output directory. Defaults to 'output'",
     )
 
+    # Add the referer argument. Required by some CDNs that validate the HTTP Referer header.
+    parser.add_argument(
+        "-r",
+        "--referer",
+        type=str,
+        required=False,
+        help="Referer URL sent with CDN requests (e.g. 'https://example.com/'). "
+        "Auto-derived when the input URL is a video page.",
+    )
+
     # Add the debug argument. This argument is optional.
     parser.add_argument("-d", "--debug", action="store_true", help="Enable debug mode")
 
@@ -615,7 +638,14 @@ if __name__ == "__main__":
 
     # Run the main function with the parsed arguments
     try:
-        asyncio.run(main(m3u8_url=url, output_file=output_file, output_dir=args.path))
+        asyncio.run(
+            main(
+                m3u8_url=url,
+                output_file=output_file,
+                output_dir=args.path,
+                referer=args.referer,
+            )
+        )
     except KeyboardInterrupt:
         printc("\n⚠ Download interrupted by user", Colors.YELLOW)
         exit(1)
