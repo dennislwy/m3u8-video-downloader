@@ -38,8 +38,8 @@ async def extract_m3u8_from_page(
     Fetch a video page and return the best M3U8 stream URL found in it.
 
     Tries two strategies in order:
-    1. Parse a Pornhub-style ``flashvars_XXXX`` JavaScript object and select
-       the highest-quality HLS ``mediaDefinition``.
+    1. Parse a ``flashvars_XXXX`` JavaScript object and select the
+       highest-quality HLS ``mediaDefinition``.
     2. Generic regex scan of the raw HTML for any ``.m3u8`` URL, preferring
        those that contain ``master`` in their path.
 
@@ -53,9 +53,9 @@ async def extract_m3u8_from_page(
     printc("Fetching page to extract M3U8 stream URL...", Colors.BLUE)
 
     try:
-        # ssl=False: some sites (e.g. Pornhub via Cloudflare) use a certificate
-        # chain where the intermediate CA's Basic Constraints extension is not
-        # marked critical, which Python's strict SSL rejects but browsers accept.
+        # ssl=False: some video hosting sites use certificate chains where the
+        # intermediate CA's Basic Constraints extension is not marked critical,
+        # which Python's strict SSL rejects but browsers accept.
         async with session.get(
             page_url, headers=BROWSER_HEADERS, ssl=False
         ) as response:
@@ -84,8 +84,8 @@ async def extract_m3u8_from_page(
 
 def _extract_from_flashvars(html: str) -> Optional[str]:
     """
-    Parse a Pornhub-style ``var flashvars_XXXXXX = {...};`` JS object and
-    return the highest-quality direct HLS (.m3u8) URL from ``mediaDefinitions``.
+    Parse a ``var flashvars_XXXXXX = {...};`` JS object and return the
+    highest-quality direct HLS (.m3u8) URL from ``mediaDefinitions``.
     """
     match = re.search(r"var\s+flashvars_\d+\s*=\s*\{", html)
     if not match:
