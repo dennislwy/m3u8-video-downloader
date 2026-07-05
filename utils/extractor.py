@@ -59,6 +59,12 @@ async def extract_m3u8_from_page(
         async with session.get(
             page_url, headers=BROWSER_HEADERS, ssl=False
         ) as response:
+            if response.status == 410:
+                printc(
+                    "Failed to fetch page: HTTP 410 Gone — the video has been deleted or removed",
+                    Colors.RED,
+                )
+                return None
             if response.status != 200:
                 printc(f"Failed to fetch page: HTTP {response.status}", Colors.RED)
                 return None
