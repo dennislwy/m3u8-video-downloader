@@ -3,12 +3,16 @@
 [![Python](https://img.shields.io/badge/python-3.13+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
-A high-performance, async Python application for downloading M3U8 video streams and converting them to MP4 format. Features intelligent master playlist handling, concurrent downloads, retry logic, and an interactive command-line interface.
+A high-performance, async Python application for downloading M3U8 video streams and converting them to MP4 format. Supports both direct M3U8 URLs and video page URLs (stream URL extracted automatically). Features intelligent master playlist handling, CDN authentication propagation, concurrent downloads, retry logic, and an interactive command-line interface.
 
 ## ✨ Features
 
 - **🚀 High Performance**: Asynchronous downloads with configurable concurrency (default: 6 concurrent streams)
 - **🧠 Smart Playlist Handling**: Automatically detects and selects the highest quality stream from master playlists
+- **🌐 Page URL Support**: Accepts video page URLs — scrapes the page to extract the M3U8 stream URL automatically
+- **🔐 CDN Auth Propagation**: Carries authentication tokens (path-embedded, query-string, or session-locked) from playlist URLs to every segment request
+- **✂️ Trimming**: Keep only part of a video with `--trim-start` / `--trim-end` — only the segments inside the range are downloaded
+- **🎞️ fMP4 Support**: Handles fragmented MP4 (CMAF) streams as well as classic MPEG-TS streams
 - **🔄 Robust Downloads**: Retry logic with exponential backoff for handling network issues
 - **📊 Real-time Progress**: Live progress tracking with download rates and ETA
 - **💻 Interactive Mode**: User-friendly prompts when command-line arguments are not provided
@@ -26,7 +30,7 @@ This application requires **FFmpeg** to be installed and available in your syste
 #### Windows
 ```powershell
 # Download from https://ffmpeg.org/download.html#build-windows
-# Extract to C:\ffmpeg and add to environament PATH: C:\ffmpeg\bin
+# Extract to C:\ffmpeg and add to environment PATH: C:\ffmpeg\bin
 
 # Or using winget (Windows 10+)
 winget install ffmpeg
@@ -96,14 +100,21 @@ python main.py -u "https://example.com/playlist.m3u8"
 python main.py [OPTIONS]
 ```
 
-| Option         | Description            | Required | Default                  |
-| -------------- | ---------------------- | -------- | ------------------------ |
-| `-u, --url`    | M3U8 playlist URL      | No*      | Interactive prompt       |
-| `-o, --output` | Output filename (.mp4) | No       | Auto-generated timestamp |
-| `-p, --path`   | Output directory       | No       | `./output/`              |
-| `-d, --debug`  | Enable debug mode      | No       | False                    |
+| Option              | Description                       | Required | Default                  |
+| ------------------- | --------------------------------- | -------- | ------------------------ |
+| `-u, --url`         | M3U8 URL or video page URL        | No*      | Interactive prompt       |
+| `-o, --output`      | Output filename (.mp4)            | No       | Auto-generated timestamp |
+| `-p, --path`        | Output directory                  | No       | `./output/`              |
+| `-r, --referer`     | Referer URL for CDN requests      | No       | Auto-derived from page   |
+| `-ts, --trim-start` | Clip start (see below)            | No**     | Start of the video       |
+| `-te, --trim-end`   | Clip end (see below)              | No**     | End of the video         |
+| `-d, --debug`       | Enable debug mode                 | No       | False                    |
 
 *\*If not provided, the application will prompt interactively*
+
+*\*\*In interactive mode you are asked for both; press Enter to skip*
+
+Trim times are positions in the video, written as `HH:MM:SS`, `MM:SS` or seconds, with optional decimals (`01:06:19`, `06:19`, `379.5`). An end time past the end of the video is clamped to the end.
 
 ### Usage Examples
 
@@ -117,7 +128,24 @@ python main.py -u "https://example.com/playlist.m3u8" -p "./downloads"
 
 # Use default output directory
 python main.py -u "https://example.com/playlist.m3u8" -o "conference_recording.mp4"
+
+# Supply a video page URL — stream URL is extracted automatically
+python main.py -u "https://example.com/watch?v=xyz" -o "my_video.mp4"
+
+# Direct CDN M3U8 that requires a Referer header (e.g. some CDNs return 404 without it)
+python main.py -u "https://cdn.example.com/hls/video/master.m3u8" -r "https://example.com/" -o "my_video.mp4"
+
+# Keep only 01:06:19 to 01:46:53 (only those segments are downloaded)
+python main.py -u "https://example.com/playlist.m3u8" -o "clip.mp4" --trim-start 01:06:19 --trim-end 01:46:53
+
+# Keep everything from 10 minutes onward
+python main.py -u "https://example.com/playlist.m3u8" -o "clip.mp4" -ts 10:00
 ```
+
+#### ✂️ How Trimming Works
+1. The playlist gives the length of each segment, so the tool downloads only the segments that cover the trim range.
+2. FFmpeg cuts inside the first and last segment with stream copy (no re-encoding, so no quality loss).
+3. With stream copy, a cut can only start at a keyframe. The output keeps the keyframe before the start time and marks the frames before the start as hidden (MP4 edit list), so players begin at the time you asked for. A player that ignores edit lists shows up to one keyframe interval (usually 1–4 seconds) before the start.
 
 #### 2. 💬 Interactive Mode
 ```bash
@@ -142,11 +170,17 @@ Enter m3u8 URL: https://stream.example.com/live/playlist.m3u8
 Enter output filename (press Enter for auto-generated name): webinar_2025
 ✓ Using filename: webinar_2025.mp4
 
+--------------------------------------------------------------
+Enter trim start (HH:MM:SS, press Enter to start at the beginning): 00:05:00
+✓ Using 00:05:00
+Enter trim end (HH:MM:SS, press Enter to keep until the end):
+
 ==============================================================
 Final Download Configuration:
   📺 URL: https://stream.example.com/live/playlist.m3u8
   📁 Output: webinar_2025.mp4
   📂 Directory: output
+  ✂️  Trim: 00:05:00 → end
 ==============================================================
 
 Press Enter to start download or Ctrl+C to cancel...
@@ -163,11 +197,12 @@ python main.py -o "important_video.mp4"
 
 ### URL Validation & Support
 
-The application intelligently validates M3U8 URLs:
-- ✅ **HTTP/HTTPS protocols**: `https://example.com/playlist.m3u8`
-- ✅ **Master playlists**: Automatically selects highest quality stream
-- ✅ **Relative URLs**: Properly resolves chunk file paths
-- ⚠️ **Non-.m3u8 URLs**: Shows warning but continues (some streams don't use .m3u8 extension)
+The application accepts two types of input:
+- ✅ **Direct M3U8 URLs**: `https://example.com/playlist.m3u8` — downloaded and parsed immediately
+- ✅ **Video page URLs**: `https://example.com/watch?v=xyz` — page is fetched and the stream URL is extracted automatically
+- ✅ **Master playlists**: Automatically selects the highest quality child stream
+- ✅ **Relative URLs**: Properly resolves chunk file paths against the playlist base URL
+- ⚠️ **Non-.m3u8 URLs**: Shows a warning but continues (some streams don't use the `.m3u8` extension)
 
 ### Output Files
 
@@ -241,12 +276,16 @@ Progress: 153/276 (55.4%) [█████████████░░░░�
 
 ### Common Error Scenarios
 
-| Error                 | Cause                            | Solution                           |
-| --------------------- | -------------------------------- | ---------------------------------- |
-| `ffmpeg not found`    | FFmpeg not installed             | Install FFmpeg and add to PATH     |
-| `Timeout downloading` | Network issues                   | Automatic retry with backoff       |
-| `HTTP 403/404`        | Invalid URL or restricted access | Check URL and permissions          |
-| `Permission denied`   | Write permissions                | Check output directory permissions |
+| Error                           | Cause                                      | Solution                                          |
+| ------------------------------- | ------------------------------------------ | ------------------------------------------------- |
+| `ffmpeg not found`              | FFmpeg not installed                       | Install FFmpeg and add to PATH                    |
+| `Timeout downloading`           | Network issues                             | Automatic retry with backoff                      |
+| `HTTP 403/404` on segments      | Missing `Referer` header required by CDN   | Add `-r "https://site.com/"` to the command       |
+| `HTTP 403/404` on M3U8          | Invalid URL or access restricted           | Check URL validity and access permissions         |
+| `Could not extract M3U8`        | Page URL: no stream found in page source   | Try a direct M3U8 URL instead                     |
+| `Output is N bytes but about M bytes were expected` | FFmpeg wrote an empty or partial file | Temp files are kept in `temp/`; check the FFmpeg messages above it |
+| `Trim start ... is not before trim end` | Trim start is past the end of the video | Check the video length shown in `Extracted N segment URLs` |
+| `Permission denied`             | Write permissions on output directory      | Check output directory permissions                |
 
 ### Keyboard Shortcuts
 - **Ctrl+C**: Gracefully cancel download
@@ -267,7 +306,7 @@ Progress: 153/276 (55.4%) [█████████████░░░░�
 - **Streaming downloads** to handle large files
 
 ### File Format Support
-- **Input**: M3U8 playlists, TS segments
+- **Input**: M3U8 playlists with MPEG-TS segments or fragmented MP4 (fMP4) segments
 - **Output**: MP4 containers with original codecs
 - **Master playlists**: HLS adaptive streaming support
 
@@ -340,20 +379,21 @@ uv run pre-commit autoupdate
 ### Running Tests
 
 ```bash
-# Run the application in test mode
-python main.py -u "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8" -o "test_video.mp4"
+# Test with a public HLS demo stream (Tears of Steel, no auth required)
+python main.py -u "https://demo.unified-streaming.com/k8s/features/stable/video/tears-of-steel/tears-of-steel.mp4/.m3u8" -o "test_video.mp4"
 ```
 
 ### Project Structure
 
 ```
 m3u8-video-downloader/
-├── main.py                 # Entry point and core logic
+├── main.py                 # Entry point, M3U8 parsing, trimming, FFmpeg conversion
 ├── utils/
 │   ├── __init__.py        # Package initialization
 │   ├── colors.py          # ANSI color utilities
-│   ├── download.py        # Async download functions
-│   └── progress.py        # Progress tracking
+│   ├── download.py        # Async download functions with retry logic
+│   ├── extractor.py       # Page scraping to extract M3U8 stream URLs
+│   └── progress.py        # Thread-safe progress tracking
 ├── pyproject.toml         # Project metadata and tool configs
 ├── uv.lock               # Dependency lock file
 ├── .pre-commit-config.yaml # Pre-commit hooks configuration
