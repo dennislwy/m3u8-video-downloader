@@ -17,6 +17,7 @@ async def download_file(
     timeout_total: int = 30,
     timeout_connect: int = 10,
     chunk_size: int = 8192,
+    extra_headers: dict | None = None,
     progress_tracker: Optional[ProgressTracker] = None,
 ) -> bool:
     """Downloads a file from the given URL with retry logic and exponential backoff.
@@ -54,7 +55,13 @@ async def download_file(
     for attempt in range(max_retries):
         try:
             status = await _attempt_download(
-                session, url, file_path, timeout_total, timeout_connect, chunk_size
+                session,
+                url,
+                file_path,
+                timeout_total,
+                timeout_connect,
+                chunk_size,
+                extra_headers,
             )
             if status == 200:
                 return True
@@ -83,6 +90,7 @@ async def download_files(
     timeout_total: int = 30,
     timeout_connect: int = 10,
     chunk_size: int = 8192,
+    extra_headers: dict | None = None,
 ) -> int:
     """Downloads multiple files concurrently with progress tracking and clean display.
 
@@ -141,6 +149,7 @@ async def download_files(
                 timeout_total=timeout_total,
                 timeout_connect=timeout_connect,
                 chunk_size=chunk_size,
+                extra_headers=extra_headers,
                 progress_tracker=progress,
             )
             # Update progress tracker with result
@@ -188,6 +197,7 @@ async def _attempt_download(
     timeout_total: int,
     timeout_connect: int,
     chunk_size: int,
+    extra_headers: dict | None = None,
 ) -> int:
     """Attempts a single download operation with async file I/O.
 
@@ -198,6 +208,7 @@ async def _attempt_download(
         timeout_total: Total timeout for the request
         timeout_connect: Connection timeout
         chunk_size: Size of chunks to read
+        extra_headers: Additional HTTP headers to send with the request
 
     Returns:
         int: HTTP status code of the response (200 for success)
@@ -208,10 +219,14 @@ async def _attempt_download(
     """
     timeout = aiohttp.ClientTimeout(total=timeout_total, connect=timeout_connect)
 
+    headers = {"Accept-Encoding": "gzip, deflate"}
+    if extra_headers:
+        headers.update(extra_headers)
+
     async with session.get(
         url,
         timeout=timeout,
-        headers={"Accept-Encoding": "gzip, deflate, br"},  # Enable compression
+        headers=headers,
     ) as response:
         if response.status == 200:
             async with aiofiles.open(file_path, "wb") as f:
