@@ -2,7 +2,6 @@ output/
 temp/
 
 # AI
-.claude/
 CLAUDE.md
 .mcp.json
 nul
